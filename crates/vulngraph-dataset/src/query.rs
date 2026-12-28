@@ -6,7 +6,7 @@
 use crate::artifact::InstalledManifest;
 use crate::engine::graph::Graph;
 use crate::engine::types::{EdgeType, NodeId};
-use crate::semver::version_in_ranges;
+use crate::semver::{last_affected, version_in_ranges};
 use crate::snapshot_id::sha256_file;
 use crate::vrb::VrbReader;
 use crate::{DatasetError, Result};
@@ -149,16 +149,20 @@ impl Snapshot {
                     .iter()
                     .filter(|r| version_in_ranges(version, std::slice::from_ref(*r)))
                     .collect();
-                let no_fix_available = matched.iter().any(|(_, fixed)| fixed.is_none());
-                if let Some((introduced, fixed)) = matched.first() {
+                let no_fix_available = matched
+                    .iter()
+                    .any(|(_, bound)| bound.as_deref().is_none_or(|b| last_affected(b).is_some()));
+                if let Some((introduced, bound)) = matched.first() {
+                    let end = match bound.as_deref() {
+                        None => "fixed=none".to_string(),
+                        Some(b) => last_affected(b)
+                            .map_or(format!("fixed={b}"), |last| format!("last_affected={last}")),
+                    };
                     observations.push(Observation {
                         classification: "affected-version-range".to_string(),
                         source_id: "osv".to_string(),
                         independence_group: "osv".to_string(),
-                        assertion: format!(
-                            "introduced={introduced} fixed={}",
-                            fixed.as_deref().unwrap_or("none")
-                        ),
+                        assertion: format!("introduced={introduced} {end}"),
                         confidence: 0.90,
                     });
                 }
@@ -374,7 +378,8 @@ mod tests {
         let graph = Graph::open(&db_dir).unwrap();
 
         let vr = serde_json::json!({
-            "npm:lodash": { "CVE-2020-8203": [["3.7.0", "4.17.19"]] }
+            "npm:lodash": { "CVE-2020-8203": [["3.7.0", "4.17.19"]] },
+            "npm:unfixed": { "CVE-2020-8203": [["1.0", "2.0.0.0.0.1-last-affected"]] }
         });
         let json_path = dir.join("version_ranges.json");
         std::fs::write(&json_path, serde_json::to_vec(&vr).unwrap()).unwrap();
@@ -448,6 +453,23 @@ mod tests {
         let unknown: Target = "npm:no-such-package@1.0.0".parse().unwrap();
         let result = snap.check(&unknown);
         assert_eq!(result.verdict.disposition, Disposition::Unknown);
+    }
+
+    #[test]
+    fn last_affected_version_is_not_reported_as_a_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap = build_snapshot(dir.path());
+        let last: Target = "npm:unfixed@2.0".parse().unwrap();
+        let findings = snap.check(&last).findings.unwrap();
+        assert!(findings[0].no_fix_available);
+        assert!(
+            findings[0]
+                .observations
+                .iter()
+                .any(|o| o.assertion == "introduced=1.0 last_affected=2.0")
+        );
+        let later: Target = "npm:unfixed@2.0.1".parse().unwrap();
+        assert_eq!(snap.check(&later).findings.unwrap().len(), 0);
     }
 
     #[test]
