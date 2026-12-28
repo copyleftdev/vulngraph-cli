@@ -2,13 +2,20 @@
 //!
 //! SYNC: keep in sync with the private vulngraph repo,
 //! `mcp/src/tools/batch.rs` (`version_in_ranges` / `parse_semver` /
-//! `semver_cmp`). The shipped range strings already encode OSV
-//! `last_affected` as an exclusive `fixed` bound (bumped at ingest), so
+//! `semver_cmp`). The shipped range strings already encode a last affected
+//! version as an exclusive bound just above it (see [`last_affected`]), so
 //! comparing them verbatim reproduces the server's semantics exactly.
 //! Deviation from upstream: `semver_cmp` returns `Ordering` instead of a
 //! signed integer — only the sign is ever consumed.
 
 use std::cmp::Ordering;
+
+/// The last affected version, when a range ends with one instead of a fixed
+/// release. Such a bound is not a release anyone can upgrade to.
+#[must_use]
+pub fn last_affected(bound: &str) -> Option<&str> {
+    bound.strip_suffix(".0.0.0.1-last-affected")
+}
 
 /// Check if a version falls within any of the affected ranges.
 /// Each range is (introduced, fixed). Version is affected if:
@@ -73,6 +80,16 @@ mod tests {
 
     fn r(intro: &str, fixed: Option<&str>) -> (String, Option<String>) {
         (intro.to_string(), fixed.map(str::to_string))
+    }
+
+    #[test]
+    fn last_affected_bound_includes_its_version() {
+        let bound = "5.0.0.0.0.1-last-affected";
+        let ranges = [r("4.0", Some(bound))];
+        assert!(version_in_ranges("5.0", &ranges) && version_in_ranges("5.0.0", &ranges));
+        assert!(!version_in_ranges("5.0.1", &ranges));
+        assert_eq!(last_affected(bound), Some("5.0"));
+        assert_eq!(last_affected("5.0"), None);
     }
 
     #[test]
