@@ -127,7 +127,7 @@ mod tests {
         assert!(!env.partial);
         assert_eq!(env.schema, COMMAND_SCHEMA);
         assert_eq!(env.data, Some(7));
-        assert!(env.errors.is_empty());
+        assert_eq!(env.errors.len(), 0);
         let json = serde_json::to_value(&env).unwrap();
         assert!(
             json.get("snapshot_id").is_none(),

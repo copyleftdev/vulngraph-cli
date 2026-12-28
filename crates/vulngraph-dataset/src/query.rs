@@ -431,7 +431,7 @@ mod tests {
         let target: Target = "CVE-1999-9999".parse().unwrap();
         let result = snap.check(&target);
         assert_eq!(result.verdict.disposition, Disposition::Unknown);
-        assert!(result.observations.is_empty());
+        assert_eq!(result.observations.len(), 0);
     }
 
     #[test]
